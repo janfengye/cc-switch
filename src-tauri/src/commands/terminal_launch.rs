@@ -238,6 +238,12 @@ pub async fn open_provider_terminal(
             claude_terminal_launch(&env_vars, &providerId, &provider.name, &Default::default())?
         }
     };
+    add_global_proxy_env(
+        &mut launch,
+        &app_type,
+        card_env_keys(provider),
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
     if skipPermissions == Some(true) {
         launch.skip_permissions();
     }
@@ -353,6 +359,11 @@ struct ProviderLaunch {
     batch_vars: Vec<(&'static str, String)>,
     /// 退出时删除的临时文件，都在系统临时目录里
     cleanup: Vec<PathBuf>,
+    /// 设置里的全局代理（`add_global_proxy_env` 填）。和 `env` 不同，macOS / Linux 上不经
+    /// `env` 前缀，而是导出给运行命令的用户 shell：`env` 直接执行程序，会跳过用户给
+    /// `claude` 这类命令定义的 alias / 函数；代价是用户 rc 里自己 export 的代理优先。
+    /// Windows 和 `env` 一样写进 `setlocal` 段。
+    proxy_env: Vec<(&'static str, String)>,
 }
 
 impl ProviderLaunch {
@@ -550,6 +561,7 @@ fn codex_launch(
         env,
         batch_vars,
         cleanup,
+        proxy_env: Vec::new(),
     })
 }
 
@@ -596,6 +608,7 @@ fn grok_launch(grok_home: String) -> ProviderLaunch {
         env: vec![("GROK_HOME", Some(grok_home))],
         batch_vars: Vec::new(),
         cleanup: Vec::new(),
+        proxy_env: Vec::new(),
     }
 }
 
@@ -631,6 +644,7 @@ fn claude_terminal_launch(
         env: Vec::new(),
         batch_vars: Vec::new(),
         cleanup: vec![config_file],
+        proxy_env: Vec::new(),
     })
 }
 
@@ -664,6 +678,7 @@ fn claude_account_terminal_launch(config_dir: Option<PathBuf>) -> ProviderLaunch
         env,
         batch_vars: Vec::new(),
         cleanup: Vec::new(),
+        proxy_env: Vec::new(),
     }
 }
 
@@ -689,6 +704,7 @@ fn agy_terminal_launch(provider: &crate::provider::Provider) -> Result<ProviderL
             env: launch.env,
             batch_vars,
             cleanup: Vec::new(),
+            proxy_env: Vec::new(),
         });
     };
     Ok(ProviderLaunch {
@@ -700,7 +716,60 @@ fn agy_terminal_launch(provider: &crate::provider::Provider) -> Result<ProviderL
         env: launch.env,
         batch_vars: vec![(AGY_DIR_BATCH_VAR, dir.to_string_lossy().into_owned())],
         cleanup: Vec::new(),
+        proxy_env: Vec::new(),
     })
+}
+
+/// 把设置里的全局代理交给终端里启动的这一个客户端（#10119）。
+///
+/// 全局代理只作用于 CC Switch 进程内的请求；终端里的 CLI 只认 `HTTPS_PROXY` 这类变量、
+/// 不读系统代理，用户 shell 里没 export 时会直连出去。变量只给这一次启动（见
+/// `ProviderLaunch::proxy_env`），用户 rc 里自己 export 的代理优先。
+/// - 卡片自己配了代理（任一代理变量，不分大小写；Claude 的在临时 settings 的 `env` 里）
+///   就整组不加，免得大小写两套变量指向不同代理；卡片设了 NO_PROXY 也以卡片为准。
+/// - agy（Go）也传 SOCKS5，不补 NO_PROXY：Go 本来就不代理 localhost 和回环地址。
+/// - 其余客户端只传 http(s)：Node 写的 CLI 不支持 SOCKS，传了反而整个连不上；
+///   NO_PROXY 设成本机地址，连本地路由的请求不绕进代理。
+fn add_global_proxy_env<'a>(
+    launch: &mut ProviderLaunch,
+    app_type: &AppType,
+    card_env: impl IntoIterator<Item = &'a str>,
+    proxy_url: Option<&str>,
+) {
+    let Some(url) = proxy_url else {
+        return;
+    };
+    let card_keys: Vec<&str> = launch
+        .env
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(card_env)
+        .collect();
+    let card_has = |key: &str| card_keys.iter().any(|name| name.eq_ignore_ascii_case(key));
+    if ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+        .iter()
+        .any(|key| card_has(key))
+    {
+        return;
+    }
+    let go_client = *app_type == AppType::Agy;
+    let vars =
+        crate::services::claude_account::login::global_proxy_env(url, go_client, |_| go_client);
+    for (key, value) in vars {
+        if !card_has(key) {
+            launch.proxy_env.push((key, value));
+        }
+    }
+}
+
+/// 卡片配置里 `env` 的变量名（Claude 等应用的环境变量写在这里，不在 `ProviderLaunch.env`）。
+fn card_env_keys(provider: &crate::provider::Provider) -> impl Iterator<Item = &str> {
+    provider
+        .settings_config
+        .get("env")
+        .and_then(|env| env.as_object())
+        .into_iter()
+        .flat_map(|env| env.keys().map(String::as_str))
 }
 
 /// 恢复 Antigravity 第三方 Key 模式的会话：和「打开终端」同样带私有目录和 Key，再接上
@@ -711,6 +780,12 @@ pub(crate) fn open_agy_resume_terminal(
     cwd: Option<String>,
 ) -> Result<(), String> {
     let mut launch = agy_terminal_launch(provider)?;
+    add_global_proxy_env(
+        &mut launch,
+        &AppType::Agy,
+        card_env_keys(provider),
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
     // 只有 Key 卡有私有目录（启动前打印的那行路径）；官方卡的参数可能只有 `--model`。
     if launch.detail.is_none() {
         return Err(format!(
@@ -830,6 +905,7 @@ fn copilot_launch_command(
         env,
         batch_vars,
         cleanup: Vec::new(),
+        proxy_env: Vec::new(),
     })
 }
 
@@ -972,6 +1048,12 @@ fn unix_launch_env_file(launch: &ProviderLaunch) -> String {
                 .as_ref()
                 .map(|value| format!("{LAUNCH_ENV_PREFIX}{index}={}\n", shell_single_quote(value)))
         })
+        .chain(
+            launch
+                .proxy_env
+                .iter()
+                .map(|(name, value)| format!("{name}={}\n", shell_single_quote(value))),
+        )
         .collect()
 }
 
@@ -1019,8 +1101,10 @@ fn build_unix_launcher_script(
     // exec 不会触发 EXIT trap，所以在换成交互 shell 之前自己删。
     script.push_str(&remove_temp_files);
     script.push('\n');
+    // 代理只给这一次启动，不留给之后的交互 shell（它自己会按 rc 重新设置）。
     let launch_vars: Vec<String> = (0..launch.env.len())
         .map(|index| format!("{LAUNCH_ENV_PREFIX}{index}"))
+        .chain(launch.proxy_env.iter().map(|(name, _)| name.to_string()))
         .collect();
     if !launch_vars.is_empty() {
         script.push_str(&format!("unset {}\n", launch_vars.join(" ")));
@@ -1674,6 +1758,7 @@ fn build_windows_launch_env(launch: &ProviderLaunch) -> (String, Vec<(String, St
             launch
                 .batch_vars
                 .iter()
+                .chain(&launch.proxy_env)
                 .map(|(name, value)| (*name, Some(value.clone()))),
         );
     for (index, (name, value)) in entries.enumerate() {
@@ -2002,7 +2087,12 @@ fn build_running_unix_script(
     command_line: &str,
     label: &str,
     exit_file: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
 ) -> String {
+    let proxy: String = proxy_env
+        .iter()
+        .map(|(name, value)| format!("export {name}={}\n", shell_single_quote(value)))
+        .collect();
     let cleanup = shell_single_quote(&format!(
         "rm -f -- {}",
         shell_single_quote(&script_file.to_string_lossy())
@@ -2017,12 +2107,22 @@ fn build_running_unix_script(
         })
         .unwrap_or_default();
     format!(
-        "#!/usr/bin/env sh\ntrap {cleanup} EXIT\ncd \"$HOME\" 2>/dev/null || true\necho \"[cc-switch] Starting: {label}\"\necho \"\"\n{command_line}\n{exit_record}echo \"\"\necho \"[cc-switch] Command exited. Press Enter to close.\"\nread -r _\n"
+        "#!/usr/bin/env sh\ntrap {cleanup} EXIT\ncd \"$HOME\" 2>/dev/null || true\necho \"[cc-switch] Starting: {label}\"\necho \"\"\n{proxy}{command_line}\n{exit_record}echo \"\"\necho \"[cc-switch] Command exited. Press Enter to close.\"\nread -r _\n"
     )
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn build_running_windows_bat(command_line: &str, label: &str, exit_file: Option<&Path>) -> String {
+fn build_running_windows_bat(
+    command_line: &str,
+    label: &str,
+    exit_file: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
+) -> String {
+    // 在 DisableDelayedExpansion 之后设置，密码里的 `!` 不会被吃掉
+    let proxy: String = proxy_env
+        .iter()
+        .map(|(name, value)| format!("set \"{name}={}\"\r\n", value.replace('%', "%%")))
+        .collect();
     let exit_record = exit_file
         .map(|path| {
             let escaped = path.to_string_lossy().replace('%', "%%");
@@ -2033,7 +2133,7 @@ fn build_running_windows_bat(command_line: &str, label: &str, exit_file: Option<
         })
         .unwrap_or_default();
     format!(
-        "@echo off\r\ncd /d \"%USERPROFILE%\" 2>nul\r\necho [cc-switch] Starting: {label}\r\necho.\r\n{command_line}\r\n{exit_record}echo.\r\necho [cc-switch] Command exited. Press any key to close.\r\npause >nul\r\ndel \"%~f0\" >nul 2>&1\r\n"
+        "@echo off\r\nsetlocal DisableDelayedExpansion\r\ncd /d \"%USERPROFILE%\" 2>nul\r\necho [cc-switch] Starting: {label}\r\necho.\r\n{proxy}{command_line}\r\n{exit_record}echo.\r\necho [cc-switch] Command exited. Press any key to close.\r\npause >nul\r\ndel \"%~f0\" >nul 2>&1\r\n"
     )
 }
 
@@ -2043,19 +2143,36 @@ fn build_running_windows_bat(command_line: &str, label: &str, exit_file: Option<
 ///
 /// **Security**：`command_line` 会被原样拼进 shell/batch 脚本，调用方必须
 /// 保证它是可信字符串（当前只由后端硬编码调用）。
+///
+/// 设置里配了全局代理时，代理变量写在脚本里交给命令（脚本只给本人读写）。agy 登录自己
+/// 把代理拼进命令（含 SOCKS5），走 [`launch_terminal_running_with_exit_file`]，不经这里。
 pub(crate) fn launch_terminal_running(command_line: &str, label: &str) -> Result<(), String> {
-    launch_terminal_running_with_exit_file(command_line, label, None)
+    let proxy_env = crate::proxy::http_client::get_current_proxy_url()
+        .map(|url| crate::services::claude_account::login::global_proxy_env(&url, false, |_| false))
+        .unwrap_or_default();
+    launch_terminal_with_script(command_line, label, None, &proxy_env)
 }
 
+/// 只有 agy 登录在用，且 Windows 下 agy 不经脚本启动（见 `agy_account.rs`），所以只在非 Windows 编译。
+#[cfg(not(target_os = "windows"))]
 pub(crate) fn launch_terminal_running_with_exit_file(
     command_line: &str,
     label: &str,
     exit_file: Option<&Path>,
 ) -> Result<(), String> {
+    launch_terminal_with_script(command_line, label, exit_file, &[])
+}
+
+fn launch_terminal_with_script(
+    command_line: &str,
+    label: &str,
+    exit_file: Option<&Path>,
+    proxy_env: &[(&'static str, String)],
+) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let (script_file, script_content) = {
         let file = unique_temp_path(&format!("cc_switch_{label}"), "sh");
-        let content = build_running_unix_script(&file, command_line, label, exit_file);
+        let content = build_running_unix_script(&file, command_line, label, exit_file, proxy_env);
         (file, content)
     };
 
@@ -2136,7 +2253,7 @@ pub(crate) fn launch_terminal_running_with_exit_file(
         let terminal = preferred.as_deref().unwrap_or("cmd");
 
         let bat_file = unique_temp_path(&format!("cc_switch_{label}"), "bat");
-        let content = build_running_windows_bat(command_line, label, exit_file);
+        let content = build_running_windows_bat(command_line, label, exit_file, proxy_env);
         std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
         let bat_path = bat_file.to_string_lossy();
@@ -2506,6 +2623,7 @@ mod tests {
                 r"C:\Users\张三\.cc-switch\agy\relay".to_string(),
             )],
             cleanup: Vec::new(),
+            proxy_env: Vec::new(),
         }
     }
 
@@ -2686,6 +2804,117 @@ mod tests {
             unix_launch_command(&agy_terminal_launch(&row).unwrap()),
             "agy"
         );
+    }
+
+    #[test]
+    fn global_proxy_reaches_terminal_clients() {
+        let proxy_keys = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+        let launch = |env: Vec<(&'static str, Option<String>)>| ProviderLaunch {
+            title: "",
+            detail: None,
+            program: "claude",
+            args: Vec::new(),
+            batch_command: String::new(),
+            env,
+            batch_vars: Vec::new(),
+            cleanup: Vec::new(),
+            proxy_env: Vec::new(),
+        };
+        let with_proxy = |app: AppType, url: Option<&str>| {
+            let mut launch = launch(Vec::new());
+            add_global_proxy_env(&mut launch, &app, std::iter::empty(), url);
+            launch.proxy_env
+        };
+
+        // agy (Go): SOCKS5 too, socks5h becomes socks5, NO_PROXY left to the user (#10119)
+        assert_eq!(
+            with_proxy(AppType::Agy, Some("socks5h://127.0.0.1:1080")),
+            proxy_keys
+                .map(|key| (key, "socks5://127.0.0.1:1080".to_string()))
+                .to_vec()
+        );
+
+        // Other clients: http(s) only, and the local router stays off the proxy
+        let mut expected: Vec<_> = proxy_keys
+            .map(|key| (key, "http://127.0.0.1:7890".to_string()))
+            .to_vec();
+        expected.extend(
+            ["NO_PROXY", "no_proxy"].map(|key| (key, "localhost,127.0.0.1,::1".to_string())),
+        );
+        for app in [
+            AppType::Claude,
+            AppType::Codex,
+            AppType::Gemini,
+            AppType::Copilot,
+        ] {
+            assert_eq!(with_proxy(app, Some("http://127.0.0.1:7890")), expected);
+        }
+        assert!(with_proxy(AppType::Claude, Some("socks5://127.0.0.1:1080")).is_empty());
+
+        // No proxy configured, or an unusable one: nothing added
+        assert!(with_proxy(AppType::Agy, None).is_empty());
+        assert!(with_proxy(AppType::Codex, Some("not a url")).is_empty());
+
+        // A card that configures any proxy keeps it whole: no mixed-case pair pointing elsewhere
+        let mut card = launch(vec![("HTTPS_PROXY", Some("http://card:1".to_string()))]);
+        add_global_proxy_env(
+            &mut card,
+            &AppType::Codex,
+            std::iter::empty(),
+            Some("http://127.0.0.1:7890"),
+        );
+        assert!(card.proxy_env.is_empty());
+
+        // Claude keeps its card env in the temporary settings file, not in `launch.env`
+        let mut claude = launch(Vec::new());
+        add_global_proxy_env(
+            &mut claude,
+            &AppType::Claude,
+            ["ANTHROPIC_BASE_URL", "https_proxy"],
+            Some("http://127.0.0.1:7890"),
+        );
+        assert!(claude.proxy_env.is_empty());
+
+        // A card NO_PROXY (either case) wins; the proxy itself still applies
+        let mut no_proxy = launch(Vec::new());
+        add_global_proxy_env(
+            &mut no_proxy,
+            &AppType::Claude,
+            ["no_proxy"],
+            Some("http://127.0.0.1:7890"),
+        );
+        assert_eq!(
+            no_proxy.proxy_env,
+            proxy_keys
+                .map(|key| (key, "http://127.0.0.1:7890".to_string()))
+                .to_vec()
+        );
+
+        // The proxy is exported to the user's shell, not put behind an `env` prefix (which would
+        // skip a `claude` alias or function), and is dropped before the interactive shell takes over.
+        let mut proxied = launch(Vec::new());
+        add_global_proxy_env(
+            &mut proxied,
+            &AppType::Agy,
+            std::iter::empty(),
+            Some("http://user:pa'ss@127.0.0.1:7890"),
+        );
+        assert_eq!(unix_launch_command(&proxied), "claude");
+        let env_file = unix_launch_env_file(&proxied);
+        assert!(env_file.starts_with("HTTPS_PROXY='http://user:pa'\"'\"'ss@127.0.0.1:7890'\n"));
+        let script = build_unix_launcher_script(
+            &proxied,
+            "/bin/bash",
+            None,
+            Path::new("/tmp/launcher.sh"),
+            Some(Path::new("/tmp/env.sh")),
+        );
+        assert!(!script.contains("7890"));
+        let run = script.find("'/bin/bash' -ic 'claude'").unwrap();
+        let unset = script
+            .find("unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy\n")
+            .unwrap();
+        assert!(script.find(". '/tmp/env.sh'").unwrap() < run && run < unset);
     }
 
     #[test]
@@ -2970,7 +3199,7 @@ mod tests {
     fn running_scripts_set_home_cwd_quote_cleanup_and_record_exit_status() {
         let script = Path::new("/tmp/it's dir/cc_switch_agy_login_1.sh");
         let exit_file = Path::new("/tmp/it's dir/exit.status");
-        let unix = build_running_unix_script(script, "agy", "agy_login", Some(exit_file));
+        let unix = build_running_unix_script(script, "agy", "agy_login", Some(exit_file), &[]);
         assert!(unix.contains("cd \"$HOME\" 2>/dev/null || true\n"));
         assert!(unix.contains("trap 'rm -f -- '\"'\"'/tmp/it'\"'\"'\"'\"'\"'\"'\"'\"'s dir/cc_switch_agy_login_1.sh'\"'\"'' EXIT"));
         let rc_pos = unix.find("_cc_switch_rc=$?").unwrap();
@@ -2982,6 +3211,7 @@ mod tests {
             "agy",
             "agy_login",
             Some(Path::new(r"C:\Temp\exit%1.status")),
+            &[],
         );
         assert!(bat.contains("cd /d \"%USERPROFILE%\" 2>nul\r\n"));
         let err_pos = bat.find("set \"_CC_SWITCH_RC=%ERRORLEVEL%\"").unwrap();
@@ -3002,7 +3232,7 @@ mod tests {
         let script = tricky.join("run.sh");
         let exit_file = tricky.join("exit.status");
         let content =
-            build_running_unix_script(&script, "(exit 42)", "test_exit", Some(&exit_file));
+            build_running_unix_script(&script, "(exit 42)", "test_exit", Some(&exit_file), &[]);
         std::fs::write(&script, content).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
