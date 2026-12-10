@@ -19,6 +19,40 @@ fn now() -> chrono::DateTime<chrono::Local> {
 }
 
 #[test]
+#[serial_test::serial]
+fn tray_shows_native_and_locally_bound_official_cards() {
+    let _home = crate::test_support::TestHome::new();
+    let state = AppState::new(std::sync::Arc::new(
+        crate::database::Database::memory().unwrap(),
+    ));
+    for (id, account) in [
+        ("native", None),
+        ("local", Some("saved")),
+        ("foreign", Some("missing")),
+    ] {
+        let mut card = claude_bound_provider(account, None);
+        card.id = id.into();
+        state.db.save_provider(&AppType::Claude, &card).unwrap();
+    }
+    let accounts = TrayAccountLabels {
+        claude: HashMap::from([("saved".to_string(), "Local".to_string())]),
+        ..Default::default()
+    };
+    let snapshot = collect_app_snapshot(
+        &state,
+        &en(),
+        &crate::settings::AppSettings::default(),
+        &AppType::Claude,
+        None,
+        &[],
+        &accounts,
+    )
+    .unwrap();
+    let ids: HashSet<_> = snapshot.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, HashSet::from(["local", "native"]));
+}
+
+#[test]
 fn an_unreadable_provider_is_left_out_of_the_tray_instead_of_breaking_it() {
     use std::sync::Arc;
     let state = AppState::new(Arc::new(crate::database::Database::memory().unwrap()));
@@ -873,6 +907,13 @@ fn expired_plan_and_failed_queries() {
     assert_eq!(
         quota_note(&zh(), &view, now()).as_deref(),
         Some("额度查询失败：令牌待刷新")
+    );
+    // Gemini CLI 对个人账号停服：写停服原因，不当成登录过期。
+    let view =
+        format_subscription_quota(&zh(), &SubscriptionQuota::gemini_cli_discontinued()).unwrap();
+    assert_eq!(
+        quota_note(&zh(), &view, now()).as_deref(),
+        Some("额度查询失败：Gemini CLI 已停止支持个人账号")
     );
     // 没有凭据时不说话。
     let missing =
@@ -2598,7 +2639,6 @@ fn managed_flag_decides_what_is_added_for_apps_without_a_live_read() {
         AppType::Mcode,
         AppType::Kimi,
         AppType::Dsh,
-        AppType::WorkBuddy,
         AppType::Codebuddy,
     ] {
         assert_eq!(
@@ -2969,6 +3009,77 @@ fn zcode_membership_reads_live_config_and_disables_when_unreadable() {
         added_provider_ids(&fixture.db, &AppType::ZCode, &rows),
         None
     );
+}
+
+#[test]
+#[serial_test::serial]
+fn workbuddy_membership_reads_current_editions_models_json_and_excludes_official() {
+    let home = crate::test_support::TestHome::new();
+    let prev = crate::settings::get_settings();
+    let db = crate::database::Database::memory().unwrap();
+
+    let mut rows = indexmap::IndexMap::new();
+    for (id, managed) in [("wb-cn", false), ("wb-ai", true)] {
+        let mut row = provider(
+            serde_json::json!({ "liveConfigManaged": managed }),
+            serde_json::json!({}),
+        );
+        row.id = id.to_string();
+        rows.insert(id.to_string(), row);
+    }
+    let mut official = provider(
+        serde_json::json!({ "liveConfigManaged": true }),
+        serde_json::json!({}),
+    );
+    official.id = "wb-official".into();
+    official.category = Some("official".into());
+    rows.insert("wb-official".into(), official);
+
+    let cn_models = home.path().join(".workbuddy/models.json");
+    let ai_models = home.path().join(".workbuddy-ai/models.json");
+    std::fs::create_dir_all(cn_models.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(ai_models.parent().unwrap()).unwrap();
+    std::fs::write(
+        &cn_models,
+        serde_json::json!({
+            "models": [{ "id": "m-cn", "ccSwitchProviderId": "wb-cn", "url": "https://a.test" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        &ai_models,
+        serde_json::json!({
+            "models": [{ "id": "m-ai", "ccSwitchProviderId": "wb-ai", "url": "https://b.test" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    crate::settings::update_settings(crate::settings::AppSettings {
+        workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Cn),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        added_provider_ids(&db, &AppType::WorkBuddy, &rows),
+        Some(vec!["wb-cn".to_string()])
+    );
+
+    crate::settings::update_settings(crate::settings::AppSettings {
+        workbuddy_edition: Some(crate::workbuddy_config::WorkBuddyEdition::Global),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        added_provider_ids(&db, &AppType::WorkBuddy, &rows),
+        Some(vec!["wb-ai".to_string()])
+    );
+
+    std::fs::write(&ai_models, "{broken").unwrap();
+    assert_eq!(added_provider_ids(&db, &AppType::WorkBuddy, &rows), None);
+
+    crate::settings::update_settings(prev).unwrap();
 }
 
 // ─── Antigravity ───
