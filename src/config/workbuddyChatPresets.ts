@@ -48,6 +48,8 @@ const claudeModels = (): PiPresetModel[] => [
 const kimiForCodingModels = (): PiPresetModel[] => [
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）；其余参数仍沿用 K2.7 Code
+    contextWindow: 1048576,
     maxTokens: 32768,
   }),
 ];
@@ -104,6 +106,7 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["ClaudeCN", "https://claudecn.top/v1"],
   ["CrazyRouter", "https://cn.crazyrouter.com/v1"],
   ["Cubence", "https://api.cubence.com/v1"],
+  ["DeepRouter", "https://deeprouter.top/v1"],
   ["DMXAPI", "https://www.dmxapi.cn/v1"],
   ["E-FlowCode", "https://e-flowcode.cc/v1"],
   ["GrooRoute Pro", "https://grooroute.pro/v1"],
