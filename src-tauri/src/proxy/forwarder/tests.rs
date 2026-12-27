@@ -60,6 +60,56 @@ fn opencode_upstream_host_matching() {
 }
 
 #[test]
+fn command_code_upstream_host_matching() {
+    for host in [
+        "commandcode.ai",
+        "api.commandcode.ai",
+        "API.commandcode.ai:443",
+    ] {
+        assert!(is_command_code_upstream(Some(host)), "{host}");
+    }
+    for host in [
+        "notcommandcode.ai",
+        "commandcode.ai.example.com",
+        "opencode.ai",
+    ] {
+        assert!(!is_command_code_upstream(Some(host)), "{host}");
+    }
+    assert!(!is_command_code_upstream(None));
+}
+
+#[test]
+fn command_code_session_only_fills_a_missing_id() {
+    let session = || Some("ccsw-1".to_string());
+
+    // Claude Desktop's availability probe sends no session id at all.
+    let mut bare = HeaderMap::new();
+    fill_command_code_session(&mut bare, session());
+    assert_eq!(bare["commandcode-session-id"], "ccsw-1");
+
+    // A recognised header goes out unchanged, with nothing added beside it.
+    for name in COMMAND_CODE_SESSION_HEADERS {
+        let mut headers = HeaderMap::new();
+        headers.insert(*name, HeaderValue::from_static("client"));
+        let before = headers.clone();
+        fill_command_code_session(&mut headers, session());
+        assert_eq!(headers, before, "{name}");
+    }
+
+    // Command Code treats an empty value as missing and does not know this name.
+    let mut unusable = HeaderMap::new();
+    unusable.insert("session-id", HeaderValue::from_static(" "));
+    unusable.insert("x-conversation-id", HeaderValue::from_static("client"));
+    fill_command_code_session(&mut unusable, session());
+    assert_eq!(unusable["commandcode-session-id"], "ccsw-1");
+
+    // Other upstreams resolve no session, so nothing is added.
+    let mut other = HeaderMap::new();
+    fill_command_code_session(&mut other, None);
+    assert!(other.is_empty());
+}
+
+#[test]
 fn conversation_fingerprint_is_stable_per_conversation() {
     let turn1 = json!({
         "system": "You are an assistant.",
@@ -128,30 +178,30 @@ fn conversation_fingerprint_ignores_cache_control() {
 }
 
 #[test]
-fn opencode_session_precedence() {
+fn gateway_session_precedence() {
     // native client header > client-provided id > fingerprint > generated id
     assert_eq!(
-        pick_opencode_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(Some("native"), Some("client"), Some("fp"), "gen").as_deref(),
         Some("native")
     );
     assert_eq!(
-        pick_opencode_session(None, Some("client"), Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, Some("client"), Some("fp"), "gen").as_deref(),
         Some("client")
     );
     assert_eq!(
-        pick_opencode_session(None, None, Some("fp"), "gen").as_deref(),
+        pick_gateway_session(None, None, Some("fp"), "gen").as_deref(),
         Some("fp")
     );
     assert_eq!(
-        pick_opencode_session(None, None, None, "gen").as_deref(),
+        pick_gateway_session(None, None, None, "gen").as_deref(),
         Some("gen")
     );
     // Blank candidates are skipped, and nothing is sent when all are blank.
     assert_eq!(
-        pick_opencode_session(Some("   "), None, None, "gen").as_deref(),
+        pick_gateway_session(Some("   "), None, None, "gen").as_deref(),
         Some("gen")
     );
-    assert_eq!(pick_opencode_session(None, None, None, "  "), None);
+    assert_eq!(pick_gateway_session(None, None, None, "  "), None);
 }
 
 #[test]
@@ -970,6 +1020,39 @@ async fn streaming_first_chunk_error_is_retryable_before_success_record() {
     };
 
     assert!(matches!(err, ProxyError::ForwardFailed(_)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn responses_stream_start_deadline_is_absolute_across_lifecycle_events() {
+    let forwarder = test_forwarder(Duration::from_secs(1), Duration::from_secs(1));
+    let response = ProxyResponse::streamed(
+        StatusCode::OK,
+        HeaderMap::new(),
+        async_stream::stream! {
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                yield Ok::<Bytes, std::io::Error>(Bytes::from_static(
+                    b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+                ));
+            }
+        },
+    );
+
+    let started = tokio::time::Instant::now();
+    let error = match forwarder.validate_responses_stream_start(response).await {
+        Ok(_) => panic!("lifecycle events must not keep resetting the priming deadline"),
+        Err(error) => error,
+    };
+
+    assert!(
+        matches!(error, ProxyError::Timeout(_)),
+        "expected priming timeout, got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(1100),
+        "priming deadline should expire once after one second, elapsed {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
