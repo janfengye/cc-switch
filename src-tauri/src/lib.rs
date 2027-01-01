@@ -1623,6 +1623,12 @@ pub fn run() {
             commands::enable_prompt,
             commands::import_prompt_from_file,
             commands::get_current_prompt_file_content,
+            commands::get_shared_prompts,
+            commands::upsert_shared_prompt,
+            commands::delete_shared_prompt,
+            commands::get_shared_prompt_issues,
+            commands::keep_shared_prompt_edit,
+            commands::discard_shared_prompt_edit,
             commands::get_prompt_file_location,
             commands::open_prompt_folder,
             commands::get_pi_prompt_file,
@@ -1658,6 +1664,7 @@ pub fn run() {
             // Fetch OpenAI-compatible and Anthropic model lists. Response data structure:
             // data[].id, data[]?.owned_by. Special: supports Zhipu OpenAI Responses models[].slug.
             commands::fetch_models_for_config,
+            commands::probe_codex_remote_model_catalog,
             commands::get_agy_models,
             commands::get_opencode_models,
             // ours: endpoint speed test + custom endpoint management
