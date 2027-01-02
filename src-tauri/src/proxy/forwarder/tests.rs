@@ -3184,23 +3184,6 @@ fn copilot_request_detection_ignores_legacy_env_url() {
     }
 }
 
-/// 验证动态 endpoint 替换条件
-#[test]
-fn dynamic_endpoint_replacement_conditions() {
-    // 条件：is_copilot && !is_full_url
-    let test_cases = [
-        (true, false, true, "Copilot + 非 full_url 应该替换"),
-        (true, true, false, "Copilot + full_url 不应替换"),
-        (false, false, false, "非 Copilot 不应替换"),
-        (false, true, false, "非 Copilot + full_url 不应替换"),
-    ];
-
-    for (is_copilot, is_full_url, should_replace, desc) in test_cases {
-        let will_replace = is_copilot && !is_full_url;
-        assert_eq!(will_replace, should_replace, "{desc}");
-    }
-}
-
 // ===== P3: forwarder 层 media 开关回归测试 =====
 // 验证 gate 在 forwarder 这一层的"接线"，而非 media_sanitizer 纯函数本身。
 
@@ -5423,6 +5406,27 @@ mod codex_stack {
         let rejection = json!({ "error": { "message": ENCRYPTED_TASK_REJECTION } }).to_string();
         let upstream = raw_upstream(vec![(502, "application/json", rejection)]).await;
         let error = forward_sub_agent(&upstream, sub_agent_request(Vec::new()))
+            .await
+            .err()
+            .expect("rejected");
+        assert!(is_unreadable_task_error(&error.error), "{:?}", error.error);
+        assert_eq!(upstream.seen.lock().await.len(), 1);
+    }
+
+    /// 第三方不认识加密片段，报错只在 `param` 里点名它（#11253）：同样说明原因，不把笼统的
+    /// “请求无效”交给 Codex。
+    #[tokio::test]
+    async fn sub_agent_task_named_by_param_returns_an_explanation() {
+        let request = sub_agent_request(Vec::new());
+        let task = request["input"].as_array().unwrap().len() - 1;
+        let rejection = json!({ "error": {
+            "type": "invalid_request_error", "code": "invalid_request_error",
+            "message": "The request is invalid. Please check the request parameters.",
+            "param": format!("input[{task}].content[1]")
+        } })
+        .to_string();
+        let upstream = raw_upstream(vec![(400, "application/json", rejection)]).await;
+        let error = forward_sub_agent(&upstream, request)
             .await
             .err()
             .expect("rejected");

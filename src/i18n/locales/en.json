@@ -26,7 +26,6 @@
     "view": "View",
     "back": "Back",
     "refresh": "Refresh",
-    "all": "All",
     "bulkToggleFailed": "Failed to update {{count}} item(s)",
     "reset": "Reset",
     "actions": "Actions",
@@ -171,7 +170,6 @@
     "importFromClaude": "Import existing providers from Claude Code",
     "importCurrentDescription": "Import current live config as default provider",
     "directProviderHint": "Leaving routing mode switches back to this provider",
-    "stackBadge": "Aggregation",
     "stackBadgeNoModels": "This provider has no models configured, so nothing shows up in the model picker",
     "stackSaved": "Saved. Restart {{client}} to apply",
     "stackSavedLive": "Saved. Takes effect in {{client}} right away",
@@ -299,12 +297,6 @@
         "reauthBadge": "Re-login required"
       },
       "claudeAccount": {
-        "default": "Follow Claude Code login",
-        "defaultDescription": "The account changes with the current Claude Code login",
-        "manage": "Add or manage Claude accounts",
-        "helpTerminal": "The Claude config folder is overridden in Settings, so switching to this card doesn't change Claude Code's sign-in. Use Open Terminal on the card to use the selected account.",
-        "helpWsl": "The Claude config folder is in WSL, where Claude accounts aren't supported yet. Switching to this card doesn't change Claude Code's sign-in.",
-        "help": "Switching to this card changes Claude Code's sign-in to the selected account right away, including sessions already running. To use several accounts at once, use Open Terminal on the card.",
         "claudeAccount": "Claude account",
         "terminalHint": "Use via Open Terminal",
         "wslHint": "Not supported in WSL",
@@ -397,6 +389,7 @@
     "providerAdded": "Provider added",
     "officialProviderExists": "This official provider already exists — no need to add it again",
     "switchSuccess": "Switch successful!",
+    "claudeOpenSessionsHint": "In sessions already open, pick a model again with /model. If you get a 401, send the message again.",
     "codexRestartRequired": "Switched successfully. Restart the client to apply changes.",
     "geminiRestartRequired": "Switched successfully. Restart Gemini CLI to apply changes.",
     "grokBuildRestartRequired": "Switched successfully. Restart Grok Build CLI to apply changes.",
@@ -471,7 +464,7 @@
     },
     "unifyCodexHistory": {
       "title": "Unified Codex session history",
-      "message": "When enabled, the official subscription runs under the shared \"custom\" provider id, so official and third-party sessions share one group: when you switch between official and third-party, old sessions on both sides follow the newly selected provider.\n\nYou can also migrate your existing official sessions; if you do, CC Switch also moves any official sessions left behind on every launch (backed up to ~/.cc-switch/backups first; you can restore them when turning this off). Sessions you don't migrate keep using the official subscription when continued. Restart Codex after the migration.\n\nNote: resuming an old session across providers may fail because the other backend cannot decrypt its encrypted_content reasoning.",
+      "message": "When enabled, the official subscription runs under the shared \"custom\" provider id, so official and third-party sessions share one group: when you switch between official and third-party, old sessions on both sides follow the newly selected provider.\n\nYou can also migrate your existing official sessions; if you do, CC Switch also moves any official sessions left behind on every launch (backed up to ~/.cc-switch/backups first; you can restore them when turning this off). Sessions you don't migrate keep using the official subscription when continued. Restart Codex after the migration.\n\nNote: resuming an old session across providers may fail because the other backend cannot decrypt its encrypted_content reasoning. Sessions in this group don't get next-message predictions in the Codex desktop app.",
       "migrateExisting": "Also migrate existing official session history",
       "confirm": "I understand, enable"
     },
@@ -1365,23 +1358,6 @@
       "stackNeedsRouting": "Turn on Routing first."
     }
   },
-  "apps": {
-    "claude": "Claude",
-    "claude-desktop": "Claude Desktop",
-    "codex": "Codex",
-    "gemini": "Gemini",
-    "grokbuild": "Grok Build",
-    "opencode": "OpenCode",
-    "openclaw": "OpenClaw",
-    "hermes": "Hermes",
-    "pi": "Pi",
-    "mcode": "MiniMax Code",
-    "workbuddy": "WorkBuddy",
-    "agy": "Antigravity",
-    "copilot": "Copilot CLI",
-    "omp": "Oh My Pi",
-    "stepcode": "Step Code"
-  },
   "mcode": {
     "empty": {
       "title": "No custom providers yet",
@@ -1399,6 +1375,7 @@
       "providerKeyLockedHint": "The key marks this provider's entries in models.json, so it can't be changed after creation.",
       "url": "Request URL",
       "urlHint": "Enter the full path, usually ending in /chat/completions.",
+      "urlResponsesHint": "Enter the base URL, usually ending in /v1. WorkBuddy adds /responses automatically.",
       "vendor": "Vendor label",
       "modelsHint": "Add at least one model. The model ID is sent to the API as-is. WorkBuddy doesn't support adding the same model more than once yet, so a model ID can be in only one card. With the name left blank, WorkBuddy's menu shows \"vendor label:model ID\".",
       "maxInputTokens": "Max input tokens",
@@ -1510,6 +1487,9 @@
     "current": {
       "readFailed": "Could not read Pi's provider configuration",
       "stateUnavailableHint": "Provider changes are disabled until CC Switch can read Pi's provider configuration."
+    },
+    "login": {
+      "managedHint": "Managed by Pi /login. Use /login or /logout in Pi to make changes."
     },
     "prompts": {
       "globalTab": "Library",
@@ -1913,7 +1893,6 @@
       "scope": "Only the {{section}} node belongs here. Change the Provider Key in the field above.",
       "schema": "Some fields have the wrong type. Check them against the form above."
     },
-    "websiteUrl": "Website URL",
     "websiteUrlPlaceholder": "https://example.com (optional)",
     "apiEndpoint": "API Endpoint",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
@@ -2183,8 +2162,6 @@
     "statusLoadFailed": "Failed to load ChatGPT account status. Please retry.",
     "selectAccount": "Select account",
     "accountToUse": "Account to use",
-    "selectAccountPlaceholder": "Choose a ChatGPT account",
-    "officialAccountPlaceholder": "Choose a sign-in method",
     "addOrManageAccounts": "Add or manage ChatGPT accounts",
     "useDefaultAccount": "Use default account",
     "reauthBadge": "Re-login required",
@@ -2620,8 +2597,6 @@
     "endTime": "End Time",
     "liveEndTime": "End time follows current time",
     "liveEndTimeNow": "Now",
-    "input": "Input",
-    "output": "Output",
     "cacheWrite": "Creation",
     "cacheWriteNotReported": "Gemini and Grok Build don't report cache creation; only cache hits are reported",
     "cacheWritePartial": "Some protocols (e.g. Gemini) don't report cache creation; the value may be incomplete",
@@ -2765,7 +2740,7 @@
     },
     "heatmap": {
       "title": "Usage heatmap",
-      "help": "Each cell is one day's usage; the last 53 weeks show by default. Earlier usage continues in 53-week spans, with shading comparable across spans. Shift+click to select a range.",
+      "help": "Each cell is one day's usage; the last 53 weeks show by default. Earlier usage continues in 53-week spans, with shading comparable across spans. Shift+click to select a range. By model or by app, the color shows that day's largest share.",
       "spanSummary": "{{tokens}} tokens · {{requests}} requests · {{cost}}",
       "showMore": "Show more",
       "showLess": "Show less",
@@ -2786,6 +2761,12 @@
       "cost": "Cost",
       "requestsLegend": "Requests",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "breakdown": "Trend breakdown",
+      "total": "Total",
+      "byModel": "By model",
+      "unknownModel": "Unknown model",
+      "otherModels": "Other models",
+      "byApp": "By app",
       "hourly": "hourly",
       "daily": "daily"
     },
@@ -3334,7 +3315,6 @@
     "officialSubscriptionHint": "Reads the local CLI OAuth credentials and calls the official API to query subscription quota.",
     "officialSubscriptionHintAgy": "Runs agy's built-in /usage command to check the signed-in account's quota. Sign-in credentials are not read; each check takes about 10 seconds.",
     "resetDate": "Reset date",
-    "premiumRequests": "Credits",
     "credentialsConfig": "Credentials",
     "credentialsHint": "Leave empty to use provider config",
     "optional": "optional",
@@ -3412,16 +3392,13 @@
     "quit": "Quit"
   },
   "errors": {
-    "usage_query_failed": "Usage query failed",
     "configLoadFailedTitle": "Configuration Load Failed",
     "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check the file and permissions, or restore from a backup in the backups folder in the same directory.\n\nThe app will exit so you can fix this.",
     "frontendCrashTitle": "Something went wrong in the interface",
     "frontendCrashMessage": "An attempt was made to write the error to the application diagnostic log. Reload the interface, and attach the log when opening an issue if the problem continues.",
     "reloadInterface": "Reload interface"
   },
-  "presetSelector": {
-    "custom": "Custom"
-  },
+  "presetSelector": {},
   "mcp": {
     "unifiedPanel": {
       "searchAriaLabel": "Search managed MCP servers"
@@ -4178,14 +4155,7 @@
       "invalidPort": "Invalid port, please enter a number between 1024-65535",
       "invalidAddress": "Invalid address. Enter an IPv4 (e.g. 127.0.0.1), IPv6 (e.g. ::1), or localhost"
     },
-    "takeover": {
-      "enabled": "{{app}} routing enabled",
-      "disabled": "{{app}} routing disabled",
-      "failed": "Failed to toggle routing: {{detail}}"
-    },
     "stackMode": {
-      "enabled": "{{app}} is now in Aggregation mode",
-      "exitedToDirect": "{{apps}} switched back to direct",
       "codexStale": {
         "authTitle": "Codex may still cache the previous account; restart its background server to load the new login",
         "title": "Codex is still using an old model list, so the current models won't show",
@@ -4324,8 +4294,6 @@
     "categories": "Categories",
     "customAgents": "Custom Agents",
     "otherFields": "Other Config",
-    "globalConfigSaved": "Global config saved",
-    "advanced": "Advanced Settings",
     "invalidJson": "Other Fields contains invalid JSON",
     "disabled": "OMO disabled",
     "disableFailed": "Failed to disable OMO: {{error}}",
@@ -4575,7 +4543,6 @@
     "desktopNotConnected": "Not connected",
     "newVersion": "{{version}} available",
     "notDetected": "Not detected",
-    "manageInstallations": "Manage",
     "cliVersionChoice": "CLI version",
     "cliChoiceTerminalNote": "Applies to CC Switch calls only; does not affect Open Terminal",
     "cliUsingAutomatic": "Auto uses {{channel}}",
@@ -4667,6 +4634,8 @@
       "autoReviewRestartNote": "Restart Codex after changes.",
       "autoReviewDefaultOfficial": "Official Auto Review (default)",
       "autoReviewDefaultMain": "Main model reviews itself (default)",
+      "autoReviewFollowProvider": "Same provider as the main model",
+      "autoReviewFollowProviderNote": "Approvals go to the main model's provider: its codex-auto-review if it publishes one, otherwise the main model reviews itself.",
       "autoReviewUnavailable": "The selected model is no longer in the aggregation (the provider was removed or stopped publishing it), so approvals use the default reviewer for now. It comes back once you add it again.",
       "saveFailed": "Failed to save: {{error}}"
     },
@@ -5710,7 +5679,7 @@
       "removeConfirm": "Remove {{name}}? Its provider and models are removed from Kimi Code, along with its local credentials and card. Other accounts are not affected.",
       "dismissConfirm": "Hide {{name}} from the list? This is Kimi Code's own login; CC Switch will not sign it out and keeps its credentials and models. To sign out, run /logout in Kimi Code. Signing in again brings it back to the list.",
       "primaryHidden": "Kimi Code's own login was removed from the list; sign in to the same account to bring it back",
-      "removeCurrentHint": "This account is in use. Switch to another account before removing it.",
+      "removeCurrentHint": "This account is in use. Switch to another account or provider before removing it.",
       "managedHint": "Remove this official account first, or delete it (with its login) in the Authorization Center.",
       "connectionManaged": "The account is managed in the Authorization Center; edit only the models here.",
       "primaryShort": "Kimi Code's own login",
